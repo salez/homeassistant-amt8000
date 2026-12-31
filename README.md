@@ -29,7 +29,7 @@ Native Home Assistant integration for the **Intelbras AMT 8000** alarm panel, co
 ## Installation via HACS
 
 1. Open HACS → Integrations → ⋮ → **Custom repositories**
-2. Add `https://github.com/otavioa/homeassistant-amt8000` — Category: **Integration**
+2. Add `https://github.com/salez/homeassistant-amt8000` — Category: **Integration**
 3. Install **Intelbras AMT 8000 HA Control** and restart Home Assistant
 4. Go to **Settings → Devices & Services → Add Integration** → search **Intelbras AMT 8000 HA Control**
 5. Enter your panel's IP, port (default `9009`), and password
@@ -120,6 +120,10 @@ The former `binary_sensor` for the global siren was replaced by `siren.amt8000_s
 The AMT 8000 uses **ISECNet v2** (TCP 9009), which is distinct from the `0xe7` protocol used by lower-end AMT models (1016/2018 NET).
 
 Partition index 0 in the protocol is a read-only AND-aggregate (armed only when all real partitions are armed) and is intentionally excluded from HA entities. User partitions start at protocol index 1. Each **Partition** entity arms away (`0x01`), arms night/stay (`0x02`) or disarms (`0x00`) that partition. The **Panel** entity uses `0xFF` for the same three commands on every user partition. Night on the Panel fails if any partition has no stay zone.
+
+With partitioning disabled on the panel there are no **Partition** entities. The **Panel** entity then takes its state from the global status byte (`payload[20]`), and the alarm event follows the global "zones firing" bit.
+
+Night arming does not check open zones in Home Assistant, because the status does not say which zones are stay zones. The panel decides, and answers NACK `0x27` when a stay zone is open. Arming away still stops on any open zone.
 
 Full protocol documentation in [`docs/PROTOCOL.md`](docs/PROTOCOL.md).
 

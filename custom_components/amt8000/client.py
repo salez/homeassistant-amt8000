@@ -143,6 +143,23 @@ class PanelStatus:
     pgms: list[Pgm]
     sirens: list[Siren]
 
+    @property
+    def aggregate_partition(self) -> Partition | None:
+        """Read-only aggregate (protocol index 0), when the panel reports it."""
+        return next((p for p in self.partitions if p.index == 0), None)
+
+    @property
+    def user_partitions(self) -> list[Partition]:
+        """Configured partitions. Empty when partitioning is disabled on the panel."""
+        return [p for p in self.partitions if p.index != 0]
+
+    @property
+    def firing(self) -> bool:
+        """True while the alarm is firing, with or without partitioning."""
+        if any(p.firing for p in self.partitions):
+            return True
+        return not self.user_partitions and self.zones_firing
+
 
 class Amt8000Client:
     def __init__(self, host: str, port: int, password: str, timeout: float = 5.0) -> None:
