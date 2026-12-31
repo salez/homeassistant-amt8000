@@ -47,8 +47,8 @@ class Amt8000Coordinator(DataUpdateCoordinator[PanelStatus]):
         self._consecutive_failures = 0
         self._last_status = status
 
-        # Rising edge on partition firing → HA bus event for automations
-        firing = any(p.firing for p in status.partitions)
+        # Rising edge on alarm firing → HA bus event for automations
+        firing = status.firing
         if firing and not self._prev_firing:
             self.hass.bus.async_fire(
                 EVENT_ALARM_TRIGGERED,

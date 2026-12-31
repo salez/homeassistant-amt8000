@@ -36,7 +36,7 @@ class Amt8000AlarmEvent(CoordinatorEntity[Amt8000Coordinator], EventEntity):
             firing_indexes = [
                 p.index for p in self.coordinator.data.partitions if p.firing
             ]
-            firing = bool(firing_indexes)
+            firing = self.coordinator.data.firing
             if firing and not self._prev_firing:
                 self._trigger_event(
                     "alarm_triggered", {"partitions_firing": firing_indexes}

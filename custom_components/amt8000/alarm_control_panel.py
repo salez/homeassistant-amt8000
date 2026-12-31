@@ -110,6 +110,7 @@ async def _arm_with_open_zone_policy(
     if not entity.coordinator.allow_open_zone_bypass:
         message = (
             "O modo noturno foi recusado. Há zona aberta no perímetro. "
+            "A lista mostra todas as zonas abertas, inclusive as internas. "
             "Ative 'Allow Open Zone Bypass' para permitir o bypass automático."
             if stay
             else "O arme foi bloqueado. Ative 'Allow Open Zone Bypass' para permitir o bypass automático."
@@ -237,8 +238,10 @@ class Amt8000PartitionPanel(CoordinatorEntity[Amt8000Coordinator], AlarmControlP
 
     async def _arm(self, stay: bool) -> None:
         zones = _open_zones(self.coordinator)
-        if zones:
-            await _arm_with_open_zone_policy(self, self._partition_idx, zones, stay=stay)
+        # Night: the status does not say which zones are stay zones, so an open
+        # interior zone must not block here. The panel decides (NACK 0x27).
+        if zones and not stay:
+            await _arm_with_open_zone_policy(self, self._partition_idx, zones)
             return
 
         try:
@@ -285,23 +288,32 @@ class Amt8000Panel(CoordinatorEntity[Amt8000Coordinator], AlarmControlPanelEntit
 
     def __init__(self, coordinator: Amt8000Coordinator, entry: ConfigEntry) -> None:
         super().__init__(coordinator)
+        self._entry = entry
         self._attr_unique_id = f"{entry.entry_id}_panel"
         self._attr_name = "Panel"
         self._attr_device_info = _device_info(entry)
 
-    def _real_partitions(self):
-        if not self.coordinator.data:
-            return []
-        return [
-            p for p in self.coordinator.data.partitions
-            if p.index != AGGREGATE_PARTITION_IDX
-        ]
+    def _unpartitioned_state(self) -> AlarmControlPanelState | None:
+        """State from the global byte, for panels with partitioning disabled."""
+        status = self.coordinator.data
+        if status.firing:
+            return AlarmControlPanelState.TRIGGERED
+        if status.state == "DISARMED":
+            return AlarmControlPanelState.DISARMED
+        aggregate = status.aggregate_partition
+        if status.state == "PARTIAL" or (aggregate and aggregate.stay):
+            return AlarmControlPanelState.ARMED_NIGHT
+        if status.state == "ARMED":
+            return AlarmControlPanelState.ARMED_AWAY
+        return None
 
     @property
     def alarm_state(self) -> AlarmControlPanelState | None:
-        parts = self._real_partitions()
-        if not parts:
+        if not self.coordinator.data:
             return None
+        parts = self.coordinator.data.user_partitions
+        if not parts:
+            return self._unpartitioned_state()
         if any(p.firing for p in parts):
             return AlarmControlPanelState.TRIGGERED
         if all(p.stay for p in parts):
@@ -332,8 +344,10 @@ class Amt8000Panel(CoordinatorEntity[Amt8000Coordinator], AlarmControlPanelEntit
 
     async def _arm(self, stay: bool) -> None:
         zones = _open_zones(self.coordinator)
-        if zones:
-            await _arm_with_open_zone_policy(self, ALL_PARTITIONS, zones, stay=stay)
+        # Night: the status does not say which zones are stay zones, so an open
+        # interior zone must not block here. The panel decides (NACK 0x27).
+        if zones and not stay:
+            await _arm_with_open_zone_policy(self, ALL_PARTITIONS, zones)
             return
 
         try:

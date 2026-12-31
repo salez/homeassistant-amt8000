@@ -3,8 +3,8 @@
   "name": "Intelbras AMT 8000 HA Control",
   "codeowners": ["@fdaneluzzi", "@otavioa"],
   "config_flow": true,
-  "documentation": "https://github.com/otavioa/homeassistant-amt8000",
+  "documentation": "https://github.com/salez/homeassistant-amt8000",
   "homeassistant": "2024.1.0",
   "iot_class": "local_polling",
-  "version": "0.1.0"
+  "version": "0.1.1"
 }
