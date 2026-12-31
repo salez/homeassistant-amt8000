@@ -115,6 +115,20 @@ Panel                          Arm away, arm night (stay 0x02) or disarm the who
 
 The former `binary_sensor` for the global siren was replaced by `siren.amt8000_siren`. Update automations that watched that binary sensor. For “siren started sounding”, use `siren` `off → on`. For “alarm triggered”, keep using `event.amt8000_alarm` (now tied to partition firing).
 
+## Dashboard card with bypass confirmation
+
+The integration loads its own card. When open zones prevent arming, it lists them by name and asks before bypassing:
+
+```yaml
+type: custom:amt8000-alarm-card
+entity: alarm_control_panel.YOUR_PANEL
+name: Alarme  # optional
+```
+
+If the panel still refuses to arm, the zones bypassed by that attempt are restored. For night arming the list shows every open zone, because the status does not say which ones are stay zones. After an update, reload the browser or restart the companion app.
+
+The card uses the `amt8000.arm` action, which scripts can also call. `mode` is `away` or `night`, `bypass_zones` is the list of open zones that may be bypassed, and the response has `armed` and `open_zones`. The `Allow Open Zone Bypass` switch does not affect it.
+
 ## Protocol notes
 
 The AMT 8000 uses **ISECNet v2** (TCP 9009), which is distinct from the `0xe7` protocol used by lower-end AMT models (1016/2018 NET).

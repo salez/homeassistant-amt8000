@@ -70,6 +70,10 @@ class NoStayZones(Exception):
     """Stay arm rejected: the partition has no stay zones configured (NACK 0x36)."""
 
 
+class ArmRejected(Exception):
+    """Raised when the panel refuses to arm for any other reason."""
+
+
 class BypassError(Exception):
     """Raised when the panel rejects a zone bypass command."""
 
@@ -361,6 +365,7 @@ class Amt8000Client:
                             raise NoStayZones("Partition has no stay zones")
                         if error_code == 0x27:
                             raise OpenZones("Cannot arm: zones are open")
+                        raise ArmRejected(f"Arm rejected: code=0x{error_code:02X}")
                     elif len(resp) > 8 and resp[8] == 0xF0:
                         raise OpenZones("Cannot arm: zones are open")
                 except CannotConnect:

@@ -11,16 +11,30 @@ from homeassistant.components.alarm_control_panel import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, SupportsResponse
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_platform, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .client import ALL_PARTITIONS, BypassError, NoStayZones, OpenZones
-from .const import AGGREGATE_PARTITION_IDX, DOMAIN
+from .client import (
+    ALL_PARTITIONS,
+    ArmRejected,
+    BypassError,
+    CannotConnect,
+    InvalidAuth,
+    NoStayZones,
+    OpenZones,
+)
+from .const import AGGREGATE_PARTITION_IDX, DOMAIN, SERVICE_ARM
 from .coordinator import Amt8000Coordinator
 
 import logging
+
+import voluptuous as vol
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -176,6 +190,18 @@ async def async_setup_entry(
     entities.append(Amt8000Panel(coordinator, entry))
     async_add_entities(entities)
 
+    entity_platform.async_get_current_platform().async_register_entity_service(
+        SERVICE_ARM,
+        {
+            vol.Required("mode"): vol.In(["away", "night"]),
+            vol.Optional("bypass_zones", default=[]): vol.All(
+                cv.ensure_list, [vol.All(vol.Coerce(int), vol.Range(min=1, max=56))]
+            ),
+        },
+        "async_arm_with_bypass",
+        supports_response=SupportsResponse.OPTIONAL,
+    )
+
 
 def _device_info(entry: ConfigEntry) -> DeviceInfo:
     return DeviceInfo(
@@ -186,7 +212,97 @@ def _device_info(entry: ConfigEntry) -> DeviceInfo:
     )
 
 
-class Amt8000PartitionPanel(CoordinatorEntity[Amt8000Coordinator], AlarmControlPanelEntity):
+class _ArmWithBypassMixin:
+    """Arm action that reports open zones, so the caller can confirm the bypass."""
+
+    _target: int
+
+    def _describe_zones(self, zones: list) -> list[dict]:
+        """Number and name of each zone, using the name the user gave its sensor."""
+        registry = er.async_get(self.hass)
+        described = []
+        for zone in zones:
+            entity_id = registry.async_get_entity_id(
+                "binary_sensor", DOMAIN, f"{self._entry.entry_id}_zone_{zone.number}"
+            )
+            sensor = registry.async_get(entity_id) if entity_id else None
+            described.append(
+                {
+                    "number": zone.number,
+                    "name": (sensor and (sensor.name or sensor.original_name))
+                    or f"Zona {zone.number}",
+                }
+            )
+        return described
+
+    async def _undo_bypass(self, indexes: list[int]) -> None:
+        try:
+            await self.coordinator.client.bypass_zones(indexes, enabled=False)
+        except Exception as exc:
+            numbers = ", ".join(str(index + 1) for index in indexes)
+            _LOGGER.exception("Could not restore zones %s after a refused arm", numbers)
+            raise HomeAssistantError(
+                "O alarme não foi armado e os setores podem ter ficado anulados: "
+                f"{numbers}. Confira antes de armar de novo."
+            ) from exc
+
+    async def async_arm_with_bypass(self, mode: str, bypass_zones: list[int]) -> dict:
+        """Arm, bypassing only the open zones the caller listed.
+
+        If other open zones prevent arming, nothing stays bypassed and the
+        response lists every open zone.
+        """
+        stay = mode == "night"
+        coordinator = self.coordinator
+        await coordinator.async_refresh()
+        if not coordinator.last_update_success or not coordinator.data:
+            raise HomeAssistantError("Sem resposta da central. O alarme não foi armado.")
+
+        zones = _open_zones(coordinator)
+        refused = {"armed": False, "open_zones": self._describe_zones(zones)}
+        # Night: only the panel knows which zones are stay zones, so it decides.
+        if not stay and any(zone.number not in bypass_zones for zone in zones):
+            return refused
+
+        indexes = [zone.number - 1 for zone in zones if zone.number in bypass_zones]
+        client = coordinator.client
+        try:
+            if indexes:
+                await client.bypass_zones(indexes)
+            if stay:
+                await client.arm_partition_stay(self._target)
+            else:
+                await client.arm_partition(self._target)
+        except Exception as exc:
+            if indexes:
+                await self._undo_bypass(indexes)
+            await coordinator.async_request_refresh()
+            if isinstance(exc, OpenZones):
+                return refused
+            raise _arm_error(exc) from exc
+
+        await coordinator.async_request_refresh()
+        return {"armed": True, "open_zones": []}
+
+
+def _arm_error(exc: Exception) -> Exception:
+    """User-facing error for a failed arm. Unknown exceptions pass through."""
+    if isinstance(exc, NoStayZones):
+        return HomeAssistantError(
+            "A central recusou o noturno: nenhum setor está configurado para o modo Parcial."
+        )
+    if isinstance(exc, BypassError):
+        return HomeAssistantError("A central recusou anular os setores abertos.")
+    if isinstance(exc, ArmRejected):
+        return HomeAssistantError(f"A central recusou armar ({exc}).")
+    if isinstance(exc, (CannotConnect, InvalidAuth)):
+        return HomeAssistantError("Falha na comunicação com a central ao armar.")
+    return exc
+
+
+class Amt8000PartitionPanel(
+    _ArmWithBypassMixin, CoordinatorEntity[Amt8000Coordinator], AlarmControlPanelEntity
+):
     """Arms away, arms night (stay) and disarms one user partition."""
 
     _attr_has_entity_name = True
@@ -203,6 +319,7 @@ class Amt8000PartitionPanel(CoordinatorEntity[Amt8000Coordinator], AlarmControlP
     ) -> None:
         super().__init__(coordinator)
         self._partition_idx = partition_idx
+        self._target = partition_idx
         self._entry = entry
         # User-visible partition number: skip the aggregate at index 0
         self._attr_unique_id = f"{entry.entry_id}_partition_{partition_idx}"
@@ -258,6 +375,8 @@ class Amt8000PartitionPanel(CoordinatorEntity[Amt8000Coordinator], AlarmControlP
             await self.coordinator.async_request_refresh()
             await _arm_with_open_zone_policy(self, self._partition_idx, stay=stay)
             return
+        except ArmRejected as exc:
+            raise _arm_error(exc) from exc
         except NoStayZones:
             _LOGGER.warning(
                 "Partition %d: night arm rejected — no stay zones", self._partition_idx
@@ -274,8 +393,12 @@ class Amt8000PartitionPanel(CoordinatorEntity[Amt8000Coordinator], AlarmControlP
         await self.coordinator.async_request_refresh()
 
 
-class Amt8000Panel(CoordinatorEntity[Amt8000Coordinator], AlarmControlPanelEntity):
+class Amt8000Panel(
+    _ArmWithBypassMixin, CoordinatorEntity[Amt8000Coordinator], AlarmControlPanelEntity
+):
     """Arms away, arms night (stay) and disarms every user partition (0xFF)."""
+
+    _target = ALL_PARTITIONS
 
     _attr_has_entity_name = True
     _attr_translation_key = "panel"
@@ -334,6 +457,9 @@ class Amt8000Panel(CoordinatorEntity[Amt8000Coordinator], AlarmControlPanelEntit
             "tamper": status.tamper,
             "model": f"0x{status.model:02X}",
             "firmware": status.version,
+            "bypassed_zones": self._describe_zones(
+                [zone for zone in status.zones if zone.bypassed]
+            ),
         }
 
     async def async_alarm_arm_away(self, code: str | None = None) -> None:
@@ -360,6 +486,8 @@ class Amt8000Panel(CoordinatorEntity[Amt8000Coordinator], AlarmControlPanelEntit
             await self.coordinator.async_request_refresh()
             await _arm_with_open_zone_policy(self, ALL_PARTITIONS, stay=stay)
             return
+        except ArmRejected as exc:
+            raise _arm_error(exc) from exc
         except NoStayZones:
             _LOGGER.warning("Panel night arm rejected: no stay zones")
             await _notify_no_stay_zones(self, ALL_PARTITIONS)
