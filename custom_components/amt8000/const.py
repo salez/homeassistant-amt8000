@@ -8,3 +8,6 @@ SCAN_INTERVAL_SECONDS = 5
 AGGREGATE_PARTITION_IDX = 0
 
 EVENT_ALARM_TRIGGERED = f"{DOMAIN}_alarm_triggered"
+
+SERVICE_ARM = "arm"
+CARD_URL = f"/{DOMAIN}/amt8000-alarm-card.js"

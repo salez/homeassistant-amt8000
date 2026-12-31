@@ -43,5 +43,21 @@
     "abort": {
       "already_configured": "Esta central já está configurada."
     }
+  },
+  "services": {
+    "arm": {
+      "name": "Armar e informar setores abertos",
+      "description": "Arma a central. Se setores abertos impedirem, devolve a lista em vez de armar.",
+      "fields": {
+        "mode": {
+          "name": "Modo",
+          "description": "Total (away) ou noturno (night)."
+        },
+        "bypass_zones": {
+          "name": "Setores a anular",
+          "description": "Números dos setores abertos que podem ser anulados."
+        }
+      }
+    }
   }
 }

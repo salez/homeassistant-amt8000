@@ -35,5 +35,21 @@
     "abort": {
       "already_configured": "This panel is already configured."
     }
+  },
+  "services": {
+    "arm": {
+      "name": "Arm and report open zones",
+      "description": "Arms the panel. If open zones prevent it, returns them instead of arming.",
+      "fields": {
+        "mode": {
+          "name": "Mode",
+          "description": "Away or night."
+        },
+        "bypass_zones": {
+          "name": "Zones to bypass",
+          "description": "Numbers of the open zones that may be bypassed."
+        }
+      }
+    }
   }
 }

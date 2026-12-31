@@ -1,0 +1,18 @@
+arm:
+  target:
+    entity:
+      integration: amt8000
+      domain: alarm_control_panel
+  fields:
+    mode:
+      required: true
+      example: night
+      selector:
+        select:
+          options:
+            - away
+            - night
+    bypass_zones:
+      example: [1, 11]
+      selector:
+        object:

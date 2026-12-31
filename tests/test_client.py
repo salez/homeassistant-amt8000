@@ -18,6 +18,7 @@ def _load_client_module():
 
 client_mod = _load_client_module()
 Amt8000Client = client_mod.Amt8000Client
+ArmRejected = client_mod.ArmRejected
 BypassError = client_mod.BypassError
 NoStayZones = client_mod.NoStayZones
 OpenZones = client_mod.OpenZones
@@ -355,7 +356,8 @@ class ClientTests(unittest.TestCase):
             client, bytes([0x8F, 0xE0, 0x00, 0x00, 0x00, 0x03, 0xF0, 0xFD, 0x36, 0xA8])
         )
 
-        asyncio.run(client.arm_partition(0xFF))
+        with self.assertRaises(ArmRejected):
+            asyncio.run(client.arm_partition(0xFF))
 
     def test_arm_stay_nack_open_zones_raises(self) -> None:
         client = Amt8000Client("127.0.0.1", 9009, "1234")
